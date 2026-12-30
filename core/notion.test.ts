@@ -26,3 +26,41 @@ test("a Notion export becomes Attic pages", async () => {
   expect(text("notes/books.md")).toContain("[Dune](</notes/books/dune.md>)");
   expect(text("notes/books/dune.md")).toContain("Rating: 5");
 });
+test("a database with a Done tick becomes real to-dos", async () => {
+  const { files } = await convertNotion(new Map(Object.entries({
+    [`Tasks ${id}.csv`]: bytes("Name,Done,Due Date\n"),
+    [`Tasks ${id}/Buy glue ${id2}.md`]: bytes("# Buy glue\n\nDone: No\nDue Date: January 4, 2027\n"),
+    [`Tasks ${id}/Order parts ${id3}.md`]: bytes("# Order parts\n\nDone: Yes"),
+    [`Tasks ${id}/Patent ${id}.md`]: bytes("# Patent\n\nDone: No\n\nCall the office.\n"),
+    [`Home ${id}.md`]: bytes(`# Home\n\n[glue](Tasks%20${id}/Buy%20glue%20${id2}.md)\n`),
+  })));
+  const text = (p: string) => utf8(files.get(p)!);
+  expect(text("notes/tasks.md")).toBe("---\ntitle: Tasks\n---\n\n- [ ] Buy glue 📅 2027-01-04\n- [x] Order parts\n- [ ] [Patent](</notes/tasks/patent.md>)\n");
+  expect([...files.keys()].sort()).toEqual(["notes/home.md", "notes/tasks.md", "notes/tasks/patent.md"]);
+  expect(text("notes/tasks/patent.md")).toContain("Call the office.");
+  expect(text("notes/home.md")).toContain("(</notes/tasks.md>)");
+});
+test("the layout of a real workspace export", async () => {
+  const e = "Export-1/";
+  const { files, skipped } = await convertNotion(new Map(Object.entries({
+    [`${e}Projects ${id}.md`]: bytes(`# Projects\n\n[Projects](Projects%20${id}_all.csv)\n`),
+    [`${e}Projects ${id}_all.csv`]: bytes("Name,Status\nMusic (DIY),Building\n"),
+    [`${e}Projects/Music (DIY) ${id2}.md`]: bytes("# Music (DIY)\n\nStatus: Building\n\n<aside>\n🎯\n\nLoud.\n\n</aside>\n"),
+    [`${e}Projects/Music (DIY)/Parts (cut ${id3}.md`]: bytes(`# Parts\n\nWire. [up](../Music%20(DIY)%20${id2}.md) [me](Parts%20(cut%20${id3}.md), [w](https://x.com/a_(b))\n`),
+    [`${e}Clubs ${id}.md`]: bytes(`# Clubs\n\n[Clubs](Clubs%20${id}_all.csv)\n\nsort: \nName: ascending\n`),
+    [`${e}Clubs ${id}_all.csv`]: bytes("Name\nTalk: calm\n"),
+    [`${e}Clubs/Talk calm ${id2}.md`]: bytes(`# Talk: calm\n\nSee [music](../Projects/Music%20(DIY)%20${id2}.md) and [all](../Clubs%20${id}.md).\n`),
+    [`${e}Empty ${id}.md`]: bytes("# Empty\n"), [`${e}Empty ${id}_all.csv`]: bytes("\uFEFFName,Date\n"),
+    [`${e}Meetings ${id}.md`]: bytes("# Meetings\n"), [`${e}Meetings ${id}_all.csv`]: bytes("Name,Date\n,May 1\n"),
+    [`${e}To Do/Buy glue ${id2}.md`]: bytes("# Buy glue\n\nDone: No\n"),
+  })));
+  const text = (p: string) => utf8(files.get(p)!);
+  expect([...files.keys()].sort()).toEqual(["notes/clubs.md", "notes/clubs/talk-calm.md", "notes/meetings.md", "notes/to-do.md", "projects/music-diy.md", "projects/music-diy/parts-cut.md"]);
+  expect(skipped).toEqual(["Empty (an empty table)"]);
+  expect(text("notes/clubs.md")).toContain("- [Talk: calm](</notes/clubs/talk-calm.md>)");
+  expect(text("notes/clubs/talk-calm.md")).toContain("[music](</projects/music-diy.md>) and [all](</notes/clubs.md>)");
+  expect(text("projects/music-diy/parts-cut.md")).toContain("[up](</projects/music-diy.md>) [me](</projects/music-diy/parts-cut.md>), [w](https://x.com/a_(b))");
+  expect(text("notes/meetings.md")).toContain("May 1");
+  expect(text("notes/to-do.md")).toContain("- [ ] Buy glue");
+  expect(text("projects/music-diy.md")).toBe("---\ntitle: Music (DIY)\nstatus: Building\n---\n\n> 🎯\n>\n> Loud.\n");
+});

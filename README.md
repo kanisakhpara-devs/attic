@@ -12,7 +12,7 @@ Two repos are involved:
 1. On GitHub, create an empty **private** repo, for example `attic-data`. Don't add a README.
 2. Under Settings > Developer settings > Fine-grained tokens, make a token with access to **only that repo** and **Contents: Read and write**. Make a separate token for each device and for the connector, so you can cancel one without touching the others.
 3. Install Attic, then enter the repo, the token and a password for the app.
-4. To bring in Notion, export your workspace there as Markdown & CSV with subpages, then use Settings > Import from Notion.
+4. To bring in Notion, in Notion open Settings > General > Export. Choose Markdown & CSV, and turn on **Include private pages** and **Create folders for subpages**. Then use Settings > Import from Notion.
 
 On a laptop the notes are in the `Attic` folder inside your user folder, outside OneDrive so the two syncs do not fight. Claude Code can edit them there directly, and Attic syncs the changes when it runs. The app password locks the window only. It does not encrypt those files.
 
@@ -20,9 +20,9 @@ On a laptop the notes are in the `Attic` folder inside your user folder, outside
 
 This lets regular Claude chats read and save. It runs on Cloudflare Workers.
 
-1. In `connector/wrangler.jsonc`, set `GITHUB_REPO` to your data repo and `MCP_RESOURCE` to `https://attic-connector.<your workers.dev name>.workers.dev/mcp`.
-2. In the `connector` folder, run `npm install`, then `npx wrangler login`, then `npx wrangler deploy`.
-3. Run `npx wrangler secret put GITHUB_TOKEN` and `npx wrangler secret put ATTIC_PASSWORD`. Use a long random password of at least 16 characters, different from the app password.
+1. In the `connector` folder, copy `wrangler.jsonc` to `wrangler.private.jsonc`, which git ignores. In the copy, set `GITHUB_REPO` to your data repo and `MCP_RESOURCE` to `https://attic-connector.<your workers.dev name>.workers.dev/mcp`.
+2. Run `npm install`, then `npx wrangler login`, then `npx wrangler deploy -c wrangler.private.jsonc`. The first deploy prints your address, so if you guessed it wrong, fix `MCP_RESOURCE` and deploy again.
+3. Run `npx wrangler secret put GITHUB_TOKEN -c wrangler.private.jsonc` and the same for `ATTIC_PASSWORD`. Use a long random password of at least 16 characters, different from the app password.
 4. In Claude, add a custom connector with the `MCP_RESOURCE` address and log in with that password.
 
 To cut off all access at once, cancel the connector's token on GitHub.

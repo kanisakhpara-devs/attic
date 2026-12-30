@@ -48,7 +48,13 @@ export class FakeGitHub {
     }
     if (at === "GET /commits") return ok([...this.commits].reverse().slice(0, Number(searchParams.get("per_page"))).map(([sha, c]) => ({ sha, parents: c.parent ? [{ sha: c.parent }] : [], commit: c })));
     if (at === "POST /graphql") {
-      const repository: Record<string, unknown> = {};
+      const repository: Record<string, unknown> = {}, object: Record<string, unknown> = {};
+      for (const [, k, path] of body.query.matchAll(/(h\d+): history\(first: 1, path: "([^"]+)"\)/g)) {
+        const at = (c?: string) => c && this.trees.get(this.commits.get(c)!.tree)![path];
+        let c = /object\(oid: "(\w+)"\) \{ \.\.\. on Commit/.exec(body.query)![1];
+        while (this.commits.get(c)!.parent && at(c) === at(this.commits.get(c)!.parent)) c = this.commits.get(c)!.parent!;
+        object[k] = { nodes: [{ committedDate: this.commits.get(c)!.author.date }] }; repository.object = object;
+      }
       for (const [, k, sha] of body.query.matchAll(/(b\d+): object\(oid: "(\w+)"\)/g)) repository[k] = { text: utf8(this.blobs.get(sha)!), isTruncated: false };
       return ok({ data: { repository } });
     }

@@ -94,6 +94,23 @@ export class Repo {
     return out;
   }
 
+  /** When each path last changed, as of a commit. */
+  async edited(commit: string, paths: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>(), [owner, name] = this.name.split("/");
+    for (let i = 0; i < paths.length; i += 50) {
+      const part = paths.slice(i, i + 50);
+      const q = part.map((p, n) => `h${n}: history(first: 1, path: ${JSON.stringify(p)}) { nodes { committedDate } }`).join("\n");
+      const r = await this.call("POST", "/graphql", {
+        query: `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { object(oid: "${commit}") { ... on Commit { ${q} } } } }`,
+        variables: { owner, name },
+      });
+      const found = r.data?.repository?.object;
+      if (!found) throw new Error(`GitHub said: ${r.errors?.[0]?.message ?? "no data"}`);
+      part.forEach((p, n) => { const d = found[`h${n}`]?.nodes[0]?.committedDate; if (d) out.set(p, d); });
+    }
+    return out;
+  }
+
   /** Commits on top of `parent`. Throws MovedError if someone else got there first. Never force-pushes. */
   async commit(parent: string, steps: { changes: Edits; message: string }[], author?: typeof CLAUDE): Promise<string> {
     let at = parent;

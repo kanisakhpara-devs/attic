@@ -22,10 +22,10 @@ beforeEach(async () => {
 });
 
 test("finds and reads", async () => {
-  expect((await call("attic_overview")).text).toBe("projects/robot.md | Robot | Idea\nprojects/robot/parts.md | parts");
+  expect((await call("attic_overview")).text).toBe("projects/robot.md | Robot | Idea, edited 2026-12-29\nprojects/robot/parts.md | parts | edited 2026-12-29");
   expect((await call("attic_search", { query: "wheels has" })).text).toContain("projects/robot.md");
   expect((await call("attic_read", { paths: ["projects/robot.md", "nope.md"] })).text).toMatch(/Has wheels[\s\S]*no such page/);
-  expect((await call("attic_todos")).text).toBe("projects/robot.md | Buy motors | due 2026-12-28 | every week");
+  expect((await call("attic_todos")).text).toMatch(/^2-\w+ \| projects\/robot\.md \| Buy motors \| due 2026-12-28 \| every week$/);
 });
 test("notes only ever add to the log, and commit as Claude", async () => {
   await call("attic_note", { path: "projects/robot.md", entry: "Chose big wheels.", summary: "Wheeled robot." });
@@ -54,6 +54,37 @@ test("trash takes the whole page along", async () => {
   await call("attic_trash", { path: "projects/robot.md" });
   expect(Object.keys(gh.files()).sort()).toEqual(["trash/robot.claude.md", "trash/robot.md", "trash/robot/parts.md"]);
   expect(gh.text("trash/robot.md")).toContain("from: projects/");
+});
+test("restore puts a trashed page back whole", async () => {
+  await call("attic_note", { path: "projects/robot.md", entry: "x" });
+  const before = { ...gh.files() };
+  await call("attic_trash", { path: "projects/robot.md" });
+  expect((await call("attic_restore")).text).toBe("trash/robot.md");
+  expect((await call("attic_restore", { path: "projects/robot.md" })).isError).toBe(true);
+  expect((await call("attic_restore", { path: "trash/robot.md" })).text).toBe("Restored to projects/robot.md.");
+  expect(gh.files()).toEqual(before);
+  await gh.edit("trash/odd.md", "---\ntitle: Odd\nfrom: ../../x/\n---\n\nhi\n");
+  expect((await call("attic_restore", { path: "trash/odd.md" })).text).toBe("Restored to notes/odd.md.");
+});
+test("twin to-dos are told apart by id, even after lines move", async () => {
+  await gh.edit("notes/school.md", "- [ ] Finish homework 📅 2027-01-01\n- [ ] Finish homework 📅 2027-01-02\n");
+  const id = /(\S+) \| notes\/school\.md \| Finish homework \| due 2027-01-02/.exec((await call("attic_todos")).text)![1];
+  expect((await call("attic_update_todo", { path: "notes/school.md", text: "Finish homework", done: true })).isError).toBe(true);
+  await gh.edit("notes/school.md", `New line\n\n${gh.text("notes/school.md")}`);
+  expect((await call("attic_update_todo", { path: "notes/school.md", id, done: true })).text).toContain("- [x] Finish homework 📅 2027-01-02");
+  expect(gh.text("notes/school.md")).toBe("New line\n\n- [ ] Finish homework 📅 2027-01-01\n- [x] Finish homework 📅 2027-01-02\n");
+  expect((await call("attic_update_todo", { path: "notes/school.md", id, done: true })).isError).toBe(true);
+  expect((await call("attic_update_todo", { path: "notes/school.md", done: true })).isError).toBe(true);
+});
+test("search shows the match, and edits show the result", async () => {
+  await gh.edit("notes/long.md", `---\ntitle: Long\n---\n\nIntro.\n\n${"filler ".repeat(200)}\n\nBefore.\nThe zebra is here.\nAfter.\n\n${"pad ".repeat(200)}quokka ${"pad ".repeat(200)}\n`);
+  expect((await call("attic_search", { query: "zebra" })).text).toBe("notes/long.md | Long\n  Before.\n  The zebra is here.\n  After.");
+  const far = (await call("attic_search", { query: "quokka" })).text;
+  expect(far).toContain("quokka"); expect(far.length).toBeLessThan(400);
+  expect((await call("attic_search", { query: "idea" })).text).toContain("status: Idea");
+  expect((await call("attic_edit", { path: "notes/long.md", old_text: "zebra", new_text: "lion" })).text)
+    .toBe("Edited notes/long.md. That part now reads:\nBefore.\nThe lion is here.\nAfter.");
+  expect((await call("attic_set_fields", { path: "projects/robot.md", status: "Building" })).text).toContain("status: Building");
 });
 test("a change made at the same moment is kept", async () => {
   gh.beforeMove = () => gh.edit("projects/robot.md", "Edited in the app.\n");

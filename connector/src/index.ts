@@ -18,8 +18,8 @@ const vars = env as unknown as Vars;
 const LOCAL = ["localhost", "127.0.0.1"];
 const home = new URL(vars.MCP_RESOURCE).hostname;
 
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: vars.TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-const mcp = createMcpHandler(() => createServer(new Repo(vars.GITHUB_REPO, vars.GITHUB_TOKEN), today), {
+const day = (d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: vars.TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+const mcp = createMcpHandler(() => createServer(new Repo(vars.GITHUB_REPO, vars.GITHUB_TOKEN), day), {
   allowedHostnames: [home], allowedOriginHostnames: ["claude.ai", "claude.com", home],
 });
 

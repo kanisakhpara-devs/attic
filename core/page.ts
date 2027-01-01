@@ -6,6 +6,10 @@ export type Meta = Record<string, unknown> & {
   deadline?: string; next?: string; with?: string;
 };
 export const STATUSES = ["Idea", "Planning", "Building", "Ongoing", "Paused", "Done"];
+/** A project with no status, or one Attic doesn't know, counts as an idea. */
+export const statusOf = (m: Meta) => (STATUSES.includes(m.status ?? "") ? m.status! : "Idea");
+export const isIdea = (m: Meta) => statusOf(m) === "Idea";
+export const isWorking = (m: Meta) => !["Idea", "Done"].includes(statusOf(m));
 export const CLAUDE_GENERAL = "claude/general.md";
 
 const FRONT = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
@@ -53,7 +57,8 @@ export function freePath(dir: string, title: string, taken: (p: string) => boole
 
 // Paths come from GitHub and from Claude, so check them before they touch a disk.
 export const safePath = (p: string) =>
-  p.length < 400 && !/[\\:*?"<>|\u0000-\u001f]/.test(p) &&
+  p.length < 2000 && // Android and GitHub stop at 4096 bytes
+  !/[\\:*?"<>|\u0000-\u001f]/.test(p) &&
   p.split("/").every((s) => s !== "" && !s.startsWith(".") && !/[. ]$/.test(s));
 
 /** Adds a dated entry to the Log of a Claude tab. Existing entries are never touched. */

@@ -1,4 +1,5 @@
-use std::{fs, io, path::{Component, Path, PathBuf}, time::UNIX_EPOCH};
+use std::{borrow::Cow, fs, io, path::{Component, Path, PathBuf}, time::UNIX_EPOCH};
+use serde::Deserialize;
 use tauri::{AppHandle, Manager, ipc::{InvokeBody, Request, Response}};
 
 type Res<T> = Result<T, String>;
@@ -64,12 +65,20 @@ fn replace(target: &Path, data: &[u8]) -> io::Result<()> {
     fs::rename(&tmp, target)
 }
 
+/// Android can't pass raw bytes to the app, so there they arrive as a JSON list of numbers.
+fn contents(body: &InvokeBody) -> Res<Cow<'_, [u8]>> {
+    match body {
+        InvokeBody::Raw(data) => Ok(Cow::Borrowed(data)),
+        InvokeBody::Json(list) => Vec::<u8>::deserialize(list).map(Cow::Owned).map_err(|_| "Expected file contents".into()),
+    }
+}
+
 /// The path arrives URL-encoded in a header, because the body is the raw file.
 #[tauri::command(async)]
 pub fn file_write(app: AppHandle, request: Request<'_>) -> Res<()> {
-    let InvokeBody::Raw(data) = request.body() else { return Err("Expected file contents".into()) };
+    let data = contents(request.body())?;
     let path = request.headers().get("path").and_then(|v| v.to_str().ok()).ok_or("Missing path")?;
-    replace(&inside(&root(&app)?, &decode(path)?)?, data).map_err(err)
+    replace(&inside(&root(&app)?, &decode(path)?)?, &data).map_err(err)
 }
 
 fn decode(s: &str) -> Res<String> {
@@ -108,6 +117,25 @@ pub fn state_set(app: AppHandle, text: String) -> Res<()> { replace(&state_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn contents_arrive_raw_or_as_json() {
+        assert_eq!(*contents(&InvokeBody::Raw(vec![0, 255])).unwrap(), [0, 255]);
+        assert_eq!(*contents(&InvokeBody::Json(vec![0, 255].into())).unwrap(), [0, 255]);
+        assert!(contents(&InvokeBody::Json("x".into())).is_err());
+        assert!(contents(&InvokeBody::Json(vec![256].into())).is_err());
+    }
+    #[test]
+    fn very_deep_pages_can_be_saved() {
+        let dir = std::env::temp_dir().join(format!("attic-deep-{}", std::process::id()));
+        let path = format!("projects/{}x.md", "a-long-page-name/".repeat(60)); // far past Windows' old 260 limit
+        let file = inside(&dir, &path).unwrap();
+        replace(&file, b"deep").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"deep");
+        let mut found = Vec::new();
+        walk(&dir, "", &mut found).unwrap();
+        assert_eq!(found[0].path, path);
+        fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn paths_stay_inside() {
         let root = Path::new("root");

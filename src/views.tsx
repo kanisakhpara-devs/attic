@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Commit } from "../core/github";
-import { type Meta, STATUSES, childDir, claudeTab, isPage } from "../core/page";
+import { CLAUDE_GENERAL, type Meta, STATUSES, childDir, claudeTab, isIdea, isPage, isWorking, statusOf } from "../core/page";
 import type { Priority, Repeat, Todo } from "../core/todo";
 import type { Nav, Target } from "./App";
 import { type Page, attic, today, useAttic, when } from "./attic";
@@ -121,22 +121,23 @@ const PageRows = ({ pages, nav }: { pages: Page[]; nav: Nav }) => (
 
 // ---------- Projects
 
-export function Projects({ nav, run, create }: Common) {
+export function Projects({ nav, run, create, only }: Common & { only: "projects" | "working" | "ideas" }) {
   const a = useAttic();
-  const [board, setBoard] = useState(localStorage.getItem("projects") === "board");
+  const [asBoard, setBoard] = useState(localStorage.getItem("projects") === "board"), board = asBoard && only !== "ideas"; // one status needs no board
+  const shown = { projects: () => true, working: isWorking, ideas: isIdea }[only], statuses = only === "working" ? STATUSES.filter((s) => isWorking({ status: s })) : STATUSES;
   const [sort, setSort] = useState<{ key: string; up: boolean }>({ key: "status", up: true });
   const [over, setOver] = useState("");
   const pick = (b: boolean) => { setBoard(b); localStorage.setItem("projects", b ? "board" : "table"); };
   const val = (p: Page) => sort.key === "title" ? p.title.toLowerCase() : sort.key === "status" ? String(STATUSES.indexOf(p.meta.status ?? "Idea")) : String(p.meta[sort.key] ?? "\uffff").toLowerCase();
-  const pages = a.children("projects/").sort((x, y) => val(x).localeCompare(val(y)) * (sort.up ? 1 : -1));
-  const status = (p: Page) => (STATUSES.includes(p.meta.status ?? "") ? p.meta.status! : "Idea");
+  const pages = a.children("projects/").filter((p) => shown(p.meta)).sort((x, y) => val(x).localeCompare(val(y)) * (sort.up ? 1 : -1));
+  const status = (p: Page) => statusOf(p.meta);
   const cols: [string, string][] = [["title", "Name"], ["status", "Status"], ["area", "Area"], ["deadline", "Deadline"], ["next", "Next step"], ["with", "With"]];
   return (
     <section className="view wide">
-      <header><h1>Projects</h1><div className="switch" role="group" aria-label="Layout"><button aria-pressed={!board} onClick={() => pick(false)}>Table</button><button aria-pressed={board} onClick={() => pick(true)}>Board</button></div>
-        <button className="primary" onClick={() => void create("projects/", { status: "Idea" })}>New project</button></header>
-      {!pages.length ? <p className="empty">No boxes up here yet. Start a project and it gets one.</p> : board ? (
-        <div className="board">{STATUSES.map((s) => (
+      <header><h1>{{ projects: "Projects", working: "Working on", ideas: "Project ideas" }[only]}</h1>{only !== "ideas" && <div className="switch" role="group" aria-label="Layout"><button aria-pressed={!board} onClick={() => pick(false)}>Table</button><button aria-pressed={board} onClick={() => pick(true)}>Board</button></div>}
+        <button className="primary" onClick={() => void create("projects/", { status: only === "working" ? "Planning" : "Idea" })}>{only === "ideas" ? "New idea" : "New project"}</button></header>
+      {!pages.length ? <p className="empty">{only === "ideas" ? "No ideas waiting. Add one before you forget it." : "No boxes up here yet. Start a project and it gets one."}</p> : board ? (
+        <div className="board">{statuses.map((s) => (
           <section key={s} data-over={over === s || undefined} onDragOver={(e) => { e.preventDefault(); setOver(s); }} onDragLeave={() => setOver("")}
             onDrop={(e) => { setOver(""); const p = e.dataTransfer.getData("text/attic"); if (isProject(p)) void run(attic.saveMeta(p, { status: s })); }}>
             <h2>{s}</h2>
@@ -181,6 +182,7 @@ export function PageView({ path, claude, solo, nav, run, create, pickPage, notif
             {inTrash ? <button onClick={() => void run(attic.restore(path)).then((p) => p && replace?.({ view: "page", path: p }))}><Icon n="back" />Restore</button> : <>
               <button className="icon" aria-label="Pin" aria-pressed={a.pins.includes(path)} onClick={() => void run(attic.togglePin(path))}><Icon n="pin" /></button>
               <button className="icon" aria-label="New subpage" title="New subpage" onClick={() => void create(childDir(path))}><Icon n="plus" /></button>
+              <button className="icon" aria-label="Open in file viewer" title="Open in file viewer" onClick={() => nav({ view: "files", dir: childDir(path) })}><Icon n="files" /></button>
               <button className="icon" aria-label="Move" title="Move" aria-expanded={moving} onClick={() => setMoving(!moving)}><Icon n="move" /></button>
               <button className="icon" aria-label="Move to trash" title="Move to trash" onClick={() => void run(attic.trash(path)).then(() => replace?.({ view: "today" }))}><Icon n="trash" /></button></>}
           </div>
@@ -202,6 +204,42 @@ export function PageView({ path, claude, solo, nav, run, create, pickPage, notif
       <Editor key={file} path={file} body={a.pages.get(file)?.body ?? ""} label={claude ? "Claude's notes" : page?.title ?? "Page"} onOpen={open} onError={notify} pickPage={pickPage} />
       {!claude && kids.length > 0 && <section><h2>Subpages</h2><PageRows pages={kids} nav={nav} /></section>}
     </article>
+  );
+}
+
+const ROOTS: Record<string, string> = { projects: "Projects", notes: "Notes", inbox: "Inbox", claude: "Claude", trash: "Trash" };
+
+/** Walks the real folders one level at a time, so it works however deep the subpages go. */
+export function Files({ dir, nav, create }: Common & { dir: string }) {
+  const a = useAttic(), rows = new Map<string, { page?: Page; claude?: boolean; inside: number }>();
+  if (!dir) for (const r of Object.keys(ROOTS)) rows.set(r, { inside: 0 });
+  for (const p of a.pages.values()) {
+    if (!p.path.startsWith(dir) || p.path === "README.md") continue;
+    const rest = p.path.slice(dir.length), cut = rest.indexOf("/"), notes = p.path.endsWith(".claude.md");
+    const name = cut < 0 ? rest.replace(/(\.claude)?\.md$/, "") : rest.slice(0, cut), row = rows.get(name) ?? { inside: 0 };
+    if (cut >= 0) { if (!notes) row.inside++; } else if (notes) row.claude = true; else row.page = p;
+    rows.set(name, row);
+  }
+  const parts = dir.split("/").filter(Boolean), at = (n: number) => `${parts.slice(0, n + 1).join("/")}/`;
+  const nameOf = (d: string) => ROOTS[d.slice(0, -1)] ?? a.pages.get(d.replace(/\/$/, ".md"))?.title ?? d.split("/").at(-2)!;
+  const list = dir ? [...rows].sort(([x, r], [y, s]) => (r.page?.title ?? x).localeCompare(s.page?.title ?? y, undefined, { numeric: true })) : [...rows];
+  const canAdd = /^(projects|notes|inbox)\//.test(dir), open = (p: Page, e: React.MouseEvent) => nav(p.path === CLAUDE_GENERAL ? { view: "claude" } : { view: "page", path: p.path }, e.ctrlKey);
+  return (
+    <section className="view files">
+      <header><h1>{dir ? nameOf(dir) : "File viewer"}</h1>
+        {parts.length > 1 && a.pages.has(dir.replace(/\/$/, ".md")) && <button onClick={(e) => open(a.pages.get(dir.replace(/\/$/, ".md"))!, e)}>Open page</button>}
+        {canAdd && <button className="primary" onClick={() => void create(dir, dir === "projects/" ? { status: "Idea" } : undefined)}>{parts.length > 1 ? "New subpage" : "New page"}</button>}</header>
+      <p className="crumbs">{[<button key="" onClick={() => nav({ view: "files", dir: "" })}>Attic</button>, ...parts.map((_, n) => <button key={at(n)} aria-current={n === parts.length - 1 ? "location" : undefined} onClick={() => nav({ view: "files", dir: at(n) })}>{nameOf(at(n))}</button>)]}</p>
+      {list.length ? <ul className="rows">{list.map(([name, { page, claude, inside }]) => {
+        const into = () => nav({ view: "files", dir: `${dir}${name}/` }), folder = !page || inside > 0;
+        return <li key={name}>
+          <button className="name" onClick={(e) => (page ? open(page, e) : into())}><Icon n={folder ? "files" : "page"} /><span>{page?.title ?? ROOTS[dir + name] ?? name}<small>{name}{page ? ".md" : "/"}</small></span></button>
+          {claude && <button className="chip" onClick={(e) => nav({ view: "page", path: `${dir}${name}.md`, claude: true }, e.ctrlKey)}>Claude's notes</button>}
+          {page && <small className="end">{ago(page.mtime)}</small>}
+          {(folder || canAdd) && <button className="into" aria-label={`Look inside ${page?.title ?? ROOTS[dir + name] ?? name}`} onClick={into}>{inside > 0 ? inside : ""}<Icon n="chevron" /></button>}
+        </li>;
+      })}</ul> : <p className="empty">{canAdd ? "Nothing inside yet. Add a subpage, and that one can hold its own too." : "Nothing in here."}</p>}
+    </section>
   );
 }
 

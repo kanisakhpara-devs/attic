@@ -1,18 +1,18 @@
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useState } from "react";
-import { CLAUDE_GENERAL, childDir, isPage } from "../core/page";
+import { CLAUDE_GENERAL, childDir, isIdea, isPage, isWorking, statusOf } from "../core/page";
 import { type Page, attic, useAttic } from "./attic";
 import { Icon } from "./Icon";
 import { tape } from "./look";
 import { Palette } from "./Palette";
 import { Connect, Unlock } from "./Setup";
 import { native, secret } from "./native";
-import { Activity, ListView, PageView, Projects, Settings, Today, Todos, Trash } from "./views";
+import { Activity, Files, ListView, PageView, Projects, Settings, Today, Todos, Trash } from "./views";
 
-export type Target = { view: "today" | "projects" | "todos" | "inbox" | "notes" | "claude" | "activity" | "trash" | "settings" } | { view: "page"; path: string; claude?: boolean };
+export type Target = { view: "today" | "projects" | "working" | "ideas" | "todos" | "inbox" | "notes" | "claude" | "activity" | "trash" | "settings" } | { view: "files"; dir: string } | { view: "page"; path: string; claude?: boolean };
 export type Nav = (t: Target, newTab?: boolean) => void;
 type Tabs = { tabs: Target[]; at: number };
-const NAMES = { today: "Today", projects: "Projects", todos: "To-dos", inbox: "Inbox", notes: "Notes", claude: "Claude's notes", activity: "Claude's activity", trash: "Trash", settings: "Settings" };
+const NAMES = { today: "Today", projects: "Projects", working: "Working on", ideas: "Project ideas", todos: "To-dos", inbox: "Inbox", notes: "Notes", claude: "Claude's notes", activity: "Claude's activity", trash: "Trash", settings: "Settings", files: "File viewer" };
 const same = (a: Target, b: Target) => a.view === b.view && (a.view !== "page" || a.path === (b as { path: string }).path);
 
 export function App() {
@@ -52,6 +52,11 @@ function Shell({ lock }: { lock: () => void }) {
   });
   const [drawer, setDrawer] = useState(false), [notice, setNotice] = useState("");
   const [palette, setPalette] = useState<{ pick?: (p: Page | null) => void } | null>(null);
+  const [folded, setFolded] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem("folded")!) ?? ["working", "ideas"]; } catch { return ["working", "ideas"]; } });
+  const fold = (id: string) => ({
+    "aria-expanded": !folded.includes(id), "aria-label": `Show or hide ${NAMES[id as "working"]}`, className: "icon twist",
+    onClick: () => { const next = folded.includes(id) ? folded.filter((x) => x !== id) : [...folded, id]; setFolded(next); localStorage.setItem("folded", JSON.stringify(next)); },
+  });
   const now = tabs[at];
 
   // Every move goes through browser history, so the back button works on the phone too.
@@ -120,13 +125,19 @@ function Shell({ lock }: { lock: () => void }) {
         {a.pins.some((p) => a.pages.has(p)) && <><h2>Pinned</h2><ul>
           {a.pins.map((p) => a.pages.get(p)).filter((p) => !!p).map((p) => <li key={p.path}><button {...link({ view: "page", path: p.path })}><Icon n="pin" />{p.title}</button></li>)}
         </ul></>}
-        <h2><button {...link({ view: "projects" })}>Projects</button><button className="icon" aria-label="New project" onClick={() => void create("projects/", { status: "Idea" })}><Icon n="plus" /></button></h2>
-        <Tree dir="projects/" link={link} hide={(p) => p.meta.status === "Done"} />
-        <h2><button {...link({ view: "notes" })}>Notes</button><button className="icon" aria-label="New note" onClick={() => void create("notes/")}><Icon n="plus" /></button></h2>
-        <Tree dir="notes/" link={link} />
+        <h2><button {...link({ view: "projects" })}>Projects</button><button {...fold("projects")}><Icon n="chevron" /></button><button className="icon" aria-label="New project" onClick={() => void create("projects/", { status: "Idea" })}><Icon n="plus" /></button></h2>
+        {!folded.includes("projects") && <ul>{([["working", isWorking], ["ideas", isIdea]] as const).map(([v, test]) => {
+          const n = a.children("projects/").filter((p) => test(p.meta)).length;
+          return <li key={v}><div className="branch"><button {...link({ view: v })}><Icon n={v} />{NAMES[v]}<span className="count">{n}</span></button>
+            {n > 0 && <button {...fold(v)}><Icon n="chevron" /></button>}</div>
+            {!folded.includes(v) && <Tree dir="projects/" link={link} hide={(p) => !test(p.meta)} />}</li>;
+        })}</ul>}
+        <h2><button {...link({ view: "notes" })}>Notes</button><button {...fold("notes")}><Icon n="chevron" /></button><button className="icon" aria-label="New note" onClick={() => void create("notes/")}><Icon n="plus" /></button></h2>
+        {!folded.includes("notes") && <Tree dir="notes/" link={link} />}
         <h2>Claude</h2>
         <ul>{(["claude", "activity"] as const).map((v) => <li key={v}><button {...link({ view: v })}><Icon n={v} />{NAMES[v]}</button></li>)}</ul>
         <ul className="foot">
+          <li><button {...link({ view: "files", dir: "" })}><Icon n="files" />{NAMES.files}</button></li>
           {(["trash", "settings"] as const).map((v) => <li key={v}><button {...link({ view: v })}><Icon n={v} />{NAMES[v]}</button></li>)}
           {native && <li><button onClick={lock}><Icon n="lock" />Lock</button></li>}
           <li><button className={`sync ${s.state}`} onClick={() => void a.syncNow()} title={s.message}>
@@ -149,13 +160,14 @@ function Shell({ lock }: { lock: () => void }) {
           <button className="icon menu" aria-label="Search" onClick={() => setPalette({})}><Icon n="search" /></button>
         </header>
         {s.state === "error" && <p className="banner" role="alert">Sync problem: {s.message} Your notes are safe on this device.</p>}
-        <main key={now.view === "page" ? now.path : now.view}>
+        <main key={now.view === "page" ? now.path : now.view === "files" ? `files/${now.dir}` : now.view}>
           {now.view === "page" ? <PageView {...common} path={now.path} claude={now.claude} replace={(t) => go({ tabs: tabs.map((x, i) => (i === at ? t : x)), at }, true)} />
             : now.view === "today" ? <Today {...common} />
-            : now.view === "projects" ? <Projects {...common} />
+            : now.view === "projects" || now.view === "working" || now.view === "ideas" ? <Projects {...common} only={now.view} />
             : now.view === "todos" ? <Todos {...common} />
             : now.view === "claude" ? <PageView {...common} path={CLAUDE_GENERAL} claude solo />
             : now.view === "activity" ? <Activity {...common} />
+            : now.view === "files" ? <Files {...common} dir={now.dir} />
             : now.view === "trash" ? <Trash {...common} />
             : now.view === "settings" ? <Settings {...common} />
             : <ListView {...common} dir={now.view === "inbox" ? "inbox/" : "notes/"} title={NAMES[now.view]} />}
@@ -170,13 +182,14 @@ function Shell({ lock }: { lock: () => void }) {
 
 function Tree({ dir, link, hide }: { dir: string; link: (t: Target) => object; hide?: (p: Page) => boolean }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const pages = attic.children(dir).filter((p) => !hide?.(p));
+  const paused = (p: Page) => dir === "projects/" && statusOf(p.meta) === "Paused";
+  const pages = attic.children(dir).filter((p) => !hide?.(p)).sort((x, y) => +paused(x) - +paused(y)); // paused ones last
   if (!pages.length) return null;
   return (
     <ul>{pages.map((p) => {
       const kids = attic.children(childDir(p.path)).length > 0, on = open.has(p.path);
       return <li key={p.path}><div className="branch">
-        <button {...link({ view: "page", path: p.path })} {...(attic.pins.includes(p.path) && { "aria-current": undefined })}>{p.path.startsWith("projects/") && !p.path.slice(9).includes("/") ? <Icon n="box" color={tape(p.meta.area)} /> : <Icon n="page" />}{p.title}</button>
+        <button {...link({ view: "page", path: p.path })} {...(attic.pins.includes(p.path) && { "aria-current": undefined })}>{p.path.startsWith("projects/") && !p.path.slice(9).includes("/") ? <Icon n="box" color={tape(p.meta.area)} /> : <Icon n="page" />}{p.title}{paused(p) && <span className="count">Paused</span>}</button>
         {kids && <button className="icon twist" aria-expanded={on} aria-label={`Subpages of ${p.title}`} onClick={() => setOpen((o) => { const n = new Set(o); if (!n.delete(p.path)) n.add(p.path); return n; })}><Icon n="chevron" /></button>}</div>
         {kids && on && <Tree dir={childDir(p.path)} link={link} />}</li>;
     })}</ul>

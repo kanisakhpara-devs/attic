@@ -125,6 +125,7 @@ test("pages, paths and Claude's log", () => {
   expect(parsePage("---\n: [bad\n---\nx").body).toContain("bad");
   expect(slug("Con")).toBe("page-con"); expect(freePath("notes/", "Hi!", (x) => x === "notes/hi.md")).toBe("notes/hi-2.md");
   for (const bad of ["../x.md", "/x.md", "a//b.md", "C:\\x", ".git/config", "a/ .md/", "a:b.md"]) expect(safePath(bad)).toBe(false);
+  expect(safePath(`projects/${"a-long-page-name/".repeat(60)}x.md`)).toBe(true); expect(safePath("a/".repeat(1200) + "x.md")).toBe(false);
   let log = appendLog("", "first", "2026-12-29"); log = appendLog(log, "second", "2026-12-30"); log = setSummary(log, "Short.");
   expect(log).toBe("## Summary\nShort.\n\n## Log\n- 2026-12-29: first\n- 2026-12-30: second\n");
 });
